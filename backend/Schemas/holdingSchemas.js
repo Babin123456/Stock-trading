@@ -1,6 +1,12 @@
-import mongoose, { Schema } from "mongoose";
+import { Schema } from "mongoose";
 
 export const HoldingsSchema = new Schema({
+    userId: {
+        type: Schema.Types.ObjectId,
+        ref: "user",
+        required: true,
+        index: true
+    },
     name: {
         type: String,
         required: true
@@ -20,5 +26,4 @@ export const HoldingsSchema = new Schema({
     day: {
         type: String
     }
-
 });
