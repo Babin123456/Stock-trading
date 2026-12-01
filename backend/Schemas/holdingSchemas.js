@@ -3,7 +3,7 @@ import { Schema } from "mongoose";
 export const HoldingsSchema = new Schema({
     userId: {
         type: Schema.Types.ObjectId,
-        ref: "user",
+        ref: "User",
         required: true,
         index: true
     },

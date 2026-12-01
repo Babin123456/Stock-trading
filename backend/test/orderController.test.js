@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import mongoose from "mongoose";
 import { createOrder, getAllOrders } from "../controllers/orderController.js";
 import { OrderModel } from "../model/OrderModel.js";
 import { holdingsModels } from "../model/HoldingsModel.js";
@@ -444,5 +445,62 @@ test("Error Handling: returns sanitized 500 error on database failure without le
     } finally {
         holdingsModels.findOne = origFindOne;
         console.error = origConsoleError;
+    }
+});
+
+test("Standalone MongoDB Fallback: retries without transaction when replica set error occurs", async () => {
+    const origReadyState = mongoose.connection.readyState;
+    const origStartSession = mongoose.startSession;
+    const origFindOne = holdingsModels.findOne;
+    const origHoldingSave = holdingsModels.prototype.save;
+    const origOrderSave = OrderModel.prototype.save;
+
+    let sessionEnded = false;
+    let fallbackExecuted = false;
+
+    try {
+        Object.defineProperty(mongoose.connection, "readyState", { value: 1, configurable: true });
+        mongoose.startSession = async () => ({
+            startTransaction: () => {},
+            commitTransaction: async () => {},
+            abortTransaction: async () => {},
+            endSession: async () => {
+                sessionEnded = true;
+            }
+        });
+
+        holdingsModels.findOne = async (_query, _proj, options) => {
+            if (options?.session) {
+                const err = new Error("Transaction numbers are only allowed on a replica set member or mongos");
+                err.code = 20;
+                err.codeName = "IllegalOperation";
+                throw err;
+            }
+            fallbackExecuted = true;
+            return null;
+        };
+        holdingsModels.prototype.save = async function () {
+            return this;
+        };
+        OrderModel.prototype.save = async function () {
+            return this;
+        };
+
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "INFY", qty: 2, price: 1500, mode: "BUY" }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+
+        assert.equal(res.statusCode, 201);
+        assert.equal(sessionEnded, true);
+        assert.equal(fallbackExecuted, true);
+    } finally {
+        Object.defineProperty(mongoose.connection, "readyState", { value: origReadyState, configurable: true });
+        mongoose.startSession = origStartSession;
+        holdingsModels.findOne = origFindOne;
+        holdingsModels.prototype.save = origHoldingSave;
+        OrderModel.prototype.save = origOrderSave;
     }
 });

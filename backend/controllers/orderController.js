@@ -77,26 +77,18 @@ export const createOrder = async (req, res) => {
 
         const cleanName = name.trim().toUpperCase();
 
-        // Attempt transaction setup for atomic operations when connected to a replica set
-        if (mongoose.connection?.readyState === 1) {
-            try {
-                session = await mongoose.startSession();
-                session.startTransaction();
-                isTransactionActive = true;
-            } catch {
-                // Standalone MongoDB instance or unsupported transactions
-                if (session) {
-                    await session.endSession();
-                    session = null;
-                }
-                isTransactionActive = false;
-            }
-        }
+        const isTransactionUnsupportedError = (err) =>
+            err?.code === 20 ||
+            err?.codeName === "IllegalOperation" ||
+            /transaction numbers are only allowed on a replica set|transactions are not supported/i.test(
+                err?.message || ""
+            );
 
-        const sessionOptions = isTransactionActive ? { session } : {};
+        const runOrderExecution = async (activeSession) => {
+            const sessionOptions = activeSession ? { session: activeSession } : {};
 
-        // User-scoped holdings query
-        const holdingQuery = { name: cleanName, userId };
+            // User-scoped holdings query
+            const holdingQuery = { name: cleanName, userId };
 
         if (normalizedMode === "BUY") {
             let existingHolding = await holdingsModels.findOne(holdingQuery, null, sessionOptions);
@@ -259,6 +251,33 @@ export const createOrder = async (req, res) => {
                 order: newOrder
             });
         }
+        };
+
+        if (mongoose.connection?.readyState === 1) {
+            try {
+                session = await mongoose.startSession();
+                session.startTransaction();
+                isTransactionActive = true;
+                return await runOrderExecution(session);
+            } catch (txErr) {
+                if (isTransactionActive && session) {
+                    try {
+                        await session.abortTransaction();
+                    } catch {
+                        // Ignore abort errors on standalone servers
+                    }
+                    await session.endSession();
+                    session = null;
+                    isTransactionActive = false;
+                }
+                if (isTransactionUnsupportedError(txErr)) {
+                    return await runOrderExecution(null);
+                }
+                throw txErr;
+            }
+        }
+
+        return await runOrderExecution(null);
     } catch (err) {
         if (isTransactionActive && session) {
             try {
