@@ -190,7 +190,9 @@ export default function Order() {
                       <td>{order.qty}</td>
                       <td>{formatPrice(order.price)}</td>
                       <td className="order-total">
-                        {formatPrice((Number(order.qty) || 0) * (Number(order.price) || 0))}
+                        {orderStatus === "REJECTED"
+                          ? "—"
+                          : formatPrice((Number(order.qty) || 0) * (Number(order.price) || 0))}
                       </td>
                       <td>
                         <span
