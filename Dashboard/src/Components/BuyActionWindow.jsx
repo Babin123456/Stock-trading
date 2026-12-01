@@ -1,4 +1,4 @@
-import { useContext, useState, useEffect } from "react";
+import { useContext, useState, useEffect, useRef } from "react";
 import "./BuyActionWindow.css";
 import { GeneralContext } from "./GeneralContext.jsx";
 import { ClientServer } from '../ClientServer.js';
@@ -15,6 +15,16 @@ export const BuyActionWindow = ({ uid, initialMode = "BUY", defaultPrice = 0.0 }
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isSubmitted, setIsSubmitted] = useState(false);
     const [feedback, setFeedback] = useState(null);
+    const closeTimerRef = useRef(null);
+
+    useEffect(() => {
+        return () => {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+            }
+        };
+    }, [uid, initialMode]);
 
     useEffect(() => {
         const handleKeyDown = (e) => {
@@ -61,7 +71,11 @@ export const BuyActionWindow = ({ uid, initialMode = "BUY", defaultPrice = 0.0 }
                 message: response.data?.message || `${mode} order placed successfully!`
             });
 
-            setTimeout(() => {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+            }
+            closeTimerRef.current = setTimeout(() => {
+                closeTimerRef.current = null;
                 closeBuyWindow();
             }, 1200);
         } catch (error) {
