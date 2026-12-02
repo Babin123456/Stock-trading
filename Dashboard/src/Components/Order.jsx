@@ -112,7 +112,7 @@ export default function Order() {
             <div className="empty-icon">↗</div>
             <h3>No orders yet</h3>
             <p>
-              You haven't placed any orders today. Your orders will appear here once you start buying or selling stocks.
+              You haven't placed any orders yet. Your orders will appear here once you start buying or selling stocks.
             </p>
             <Link to="/" className="btn-explore">
               Explore Watchlist
@@ -190,7 +190,7 @@ export default function Order() {
                       <td>{order.qty}</td>
                       <td>{formatPrice(order.price)}</td>
                       <td className="order-total">
-                        {orderStatus === "REJECTED"
+                        {orderStatus !== "COMPLETED"
                           ? "—"
                           : formatPrice((Number(order.qty) || 0) * (Number(order.price) || 0))}
                       </td>
