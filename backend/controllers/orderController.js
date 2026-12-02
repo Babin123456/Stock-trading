@@ -66,7 +66,16 @@ export const createOrder = async (req, res) => {
         }
 
         // 5. Validation: Order Type & LIMIT order rejection
-        const normalizedOrderType = orderType ? String(orderType).trim().toUpperCase() : "MARKET";
+        let normalizedOrderType = "MARKET";
+        if (orderType !== undefined) {
+            if (typeof orderType !== "string" || orderType.trim().length === 0) {
+                return res.status(400).json({
+                    message: "Invalid orderType. Supported types: MARKET, LIMIT",
+                    error: "VALIDATION_ERROR"
+                });
+            }
+            normalizedOrderType = orderType.trim().toUpperCase();
+        }
         if (!["MARKET", "LIMIT"].includes(normalizedOrderType)) {
             return res.status(400).json({
                 message: "Invalid orderType. Supported types: MARKET, LIMIT",
@@ -148,7 +157,7 @@ export const createOrder = async (req, res) => {
             try {
                 await newOrder.save(sessionOptions);
                 if (isTransactionActive) {
-                    await session.commitTransaction();
+                    await commitWithRetry(session);
                 }
             } catch (orderSaveErr) {
                 if (isTransactionActive) {
@@ -187,7 +196,7 @@ export const createOrder = async (req, res) => {
                 await rejectedOrder.save(sessionOptions);
 
                 if (isTransactionActive) {
-                    await session.commitTransaction();
+                    await commitWithRetry(session);
                 }
 
                 return res.status(400).json({
@@ -229,7 +238,7 @@ export const createOrder = async (req, res) => {
             try {
                 await newOrder.save(sessionOptions);
                 if (isTransactionActive) {
-                    await session.commitTransaction();
+                    await commitWithRetry(session);
                 }
             } catch (orderSaveErr) {
                 if (isTransactionActive) {
@@ -259,9 +268,26 @@ export const createOrder = async (req, res) => {
         }
         };
 
+        const commitWithRetry = async (activeSession) => {
+            const MAX_COMMIT_RETRIES = 3;
+            for (let commitAttempt = 1; commitAttempt <= MAX_COMMIT_RETRIES; commitAttempt++) {
+                try {
+                    await activeSession.commitTransaction();
+                    return;
+                } catch (commitErr) {
+                    if (
+                        commitErr?.hasErrorLabel?.("UnknownTransactionCommitResult") &&
+                        commitAttempt < MAX_COMMIT_RETRIES
+                    ) {
+                        continue;
+                    }
+                    throw commitErr;
+                }
+            }
+        };
+
         const isRetryableTransactionError = (err) =>
             err?.hasErrorLabel?.("TransientTransactionError") ||
-            err?.hasErrorLabel?.("UnknownTransactionCommitResult") ||
             err?.code === 112 ||
             err?.code === 11000;
 

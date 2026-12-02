@@ -505,6 +505,119 @@ test("Standalone MongoDB Fallback: retries without transaction when replica set 
     }
 });
 
+test("Validation: rejects explicit empty or non-string orderType with HTTP 400", async () => {
+    for (const badOrderType of ["", "   ", null, 123]) {
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "TCS", qty: 1, price: 3500, mode: "BUY", orderType: badOrderType }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "VALIDATION_ERROR");
+    }
+});
+
+test("Transaction Commit Retry: retries commitTransaction on UnknownTransactionCommitResult without re-executing order", async () => {
+    const origReadyState = mongoose.connection.readyState;
+    const origStartSession = mongoose.startSession;
+    const origFindOne = holdingsModels.findOne;
+    const origHoldingSave = holdingsModels.prototype.save;
+    const origOrderSave = OrderModel.prototype.save;
+
+    let orderSaveCount = 0;
+    let commitAttempts = 0;
+
+    try {
+        Object.defineProperty(mongoose.connection, "readyState", { value: 1, configurable: true });
+        mongoose.startSession = async () => ({
+            startTransaction: () => {},
+            commitTransaction: async () => {
+                commitAttempts++;
+                if (commitAttempts === 1) {
+                    const err = new Error("Unknown commit result");
+                    err.hasErrorLabel = (label) => label === "UnknownTransactionCommitResult";
+                    throw err;
+                }
+            },
+            abortTransaction: async () => {},
+            endSession: async () => {}
+        });
+
+        holdingsModels.findOne = async () => null;
+        holdingsModels.prototype.save = async function () {
+            return this;
+        };
+        OrderModel.prototype.save = async function () {
+            orderSaveCount++;
+            return this;
+        };
+
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "HCLTECH", qty: 2, price: 1200, mode: "BUY" }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+
+        assert.equal(res.statusCode, 201);
+        assert.equal(commitAttempts, 2);
+        assert.equal(orderSaveCount, 1); // Order must NOT be duplicated
+    } finally {
+        Object.defineProperty(mongoose.connection, "readyState", { value: origReadyState, configurable: true });
+        mongoose.startSession = origStartSession;
+        holdingsModels.findOne = origFindOne;
+        holdingsModels.prototype.save = origHoldingSave;
+        OrderModel.prototype.save = origOrderSave;
+    }
+});
+
+test("Positions Route: /allPositions enforces authentication and user isolation", async () => {
+    const express = (await import("express")).default;
+    const cookieParser = (await import("cookie-parser")).default;
+    const jwt = (await import("jsonwebtoken")).default;
+    const positionsRoute = (await import("../routes/positionsRoute.js")).default;
+    const { PositionModel } = await import("../model/PositionsModel.js");
+
+    const origSecret = process.env.JWT_SECRET;
+    const origFind = PositionModel.find;
+    process.env.JWT_SECRET = "test_secret_key";
+
+    let capturedQuery = null;
+    PositionModel.find = async (query) => {
+        capturedQuery = query;
+        return [{ name: "TCS", qty: 5, userId: query.userId }];
+    };
+
+    const app = express();
+    app.use(cookieParser());
+    app.use("/", positionsRoute);
+
+    const server = app.listen(0);
+    const port = server.address().port;
+
+    try {
+        // 1. Unauthenticated request -> 401
+        const unauthRes = await fetch(`http://127.0.0.1:${port}/allPositions`);
+        assert.equal(unauthRes.status, 401);
+
+        // 2. Authenticated request -> 200 and scoped to userId
+        const token = jwt.sign({ userId: TEST_USER_ID }, process.env.JWT_SECRET);
+        const authRes = await fetch(`http://127.0.0.1:${port}/allPositions`, {
+            headers: { Cookie: `token=${token}` }
+        });
+        assert.equal(authRes.status, 200);
+        const data = await authRes.json();
+        assert.deepEqual(capturedQuery, { userId: TEST_USER_ID });
+        assert.equal(data.length, 1);
+    } finally {
+        server.close();
+        PositionModel.find = origFind;
+        process.env.JWT_SECRET = origSecret;
+    }
+});
+
 test("Validation: rejects price below 0.01 (e.g. 0.001) with HTTP 400", async () => {
     const req = {
         user: { userId: TEST_USER_ID },
@@ -580,5 +693,118 @@ test("Transaction Retry: retries on TransientTransactionError (code 112) and suc
         holdingsModels.findOne = origFindOne;
         holdingsModels.prototype.save = origHoldingSave;
         OrderModel.prototype.save = origOrderSave;
+    }
+});
+
+test("Validation: rejects explicit empty or non-string orderType with HTTP 400", async () => {
+    for (const badOrderType of ["", "   ", null, 123]) {
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "TCS", qty: 1, price: 3500, mode: "BUY", orderType: badOrderType }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "VALIDATION_ERROR");
+    }
+});
+
+test("Transaction Commit Retry: retries commitTransaction on UnknownTransactionCommitResult without re-executing order", async () => {
+    const origReadyState = mongoose.connection.readyState;
+    const origStartSession = mongoose.startSession;
+    const origFindOne = holdingsModels.findOne;
+    const origHoldingSave = holdingsModels.prototype.save;
+    const origOrderSave = OrderModel.prototype.save;
+
+    let orderSaveCount = 0;
+    let commitAttempts = 0;
+
+    try {
+        Object.defineProperty(mongoose.connection, "readyState", { value: 1, configurable: true });
+        mongoose.startSession = async () => ({
+            startTransaction: () => {},
+            commitTransaction: async () => {
+                commitAttempts++;
+                if (commitAttempts === 1) {
+                    const err = new Error("Unknown commit result");
+                    err.hasErrorLabel = (label) => label === "UnknownTransactionCommitResult";
+                    throw err;
+                }
+            },
+            abortTransaction: async () => {},
+            endSession: async () => {}
+        });
+
+        holdingsModels.findOne = async () => null;
+        holdingsModels.prototype.save = async function () {
+            return this;
+        };
+        OrderModel.prototype.save = async function () {
+            orderSaveCount++;
+            return this;
+        };
+
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "HCLTECH", qty: 2, price: 1200, mode: "BUY" }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+
+        assert.equal(res.statusCode, 201);
+        assert.equal(commitAttempts, 2);
+        assert.equal(orderSaveCount, 1); // Order must NOT be duplicated
+    } finally {
+        Object.defineProperty(mongoose.connection, "readyState", { value: origReadyState, configurable: true });
+        mongoose.startSession = origStartSession;
+        holdingsModels.findOne = origFindOne;
+        holdingsModels.prototype.save = origHoldingSave;
+        OrderModel.prototype.save = origOrderSave;
+    }
+});
+
+test("Positions Route: /allPositions enforces authentication and user isolation", async () => {
+    const express = (await import("express")).default;
+    const cookieParser = (await import("cookie-parser")).default;
+    const jwt = (await import("jsonwebtoken")).default;
+    const positionsRoute = (await import("../routes/positionsRoute.js")).default;
+    const { PositionModel } = await import("../model/PositionsModel.js");
+
+    const origSecret = process.env.JWT_SECRET;
+    const origFind = PositionModel.find;
+    process.env.JWT_SECRET = "test_secret_key";
+
+    let capturedQuery = null;
+    PositionModel.find = async (query) => {
+        capturedQuery = query;
+        return [{ name: "TCS", qty: 5, userId: query.userId }];
+    };
+
+    const app = express();
+    app.use(cookieParser());
+    app.use("/", positionsRoute);
+
+    const server = app.listen(0);
+    const port = server.address().port;
+
+    try {
+        // 1. Unauthenticated request -> 401
+        const unauthRes = await fetch(`http://127.0.0.1:${port}/allPositions`);
+        assert.equal(unauthRes.status, 401);
+
+        // 2. Authenticated request -> 200 and scoped to userId
+        const token = jwt.sign({ userId: TEST_USER_ID }, process.env.JWT_SECRET);
+        const authRes = await fetch(`http://127.0.0.1:${port}/allPositions`, {
+            headers: { Cookie: `token=${token}` }
+        });
+        assert.equal(authRes.status, 200);
+        const data = await authRes.json();
+        assert.deepEqual(capturedQuery, { userId: TEST_USER_ID });
+        assert.equal(data.length, 1);
+    } finally {
+        server.close();
+        PositionModel.find = origFind;
+        process.env.JWT_SECRET = origSecret;
     }
 });
