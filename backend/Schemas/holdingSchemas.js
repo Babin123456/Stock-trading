@@ -27,3 +27,5 @@ export const HoldingsSchema = new Schema({
         type: String
     }
 });
+
+HoldingsSchema.index({ userId: 1, name: 1 }, { unique: true });

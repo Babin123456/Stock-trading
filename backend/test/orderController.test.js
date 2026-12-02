@@ -504,3 +504,81 @@ test("Standalone MongoDB Fallback: retries without transaction when replica set 
         OrderModel.prototype.save = origOrderSave;
     }
 });
+
+test("Validation: rejects price below 0.01 (e.g. 0.001) with HTTP 400", async () => {
+    const req = {
+        user: { userId: TEST_USER_ID },
+        body: { name: "TCS", qty: 1, price: 0.001, mode: "BUY" }
+    };
+    const res = createMockRes();
+    await createOrder(req, res);
+
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, "VALIDATION_ERROR");
+});
+
+test("Validation: rejects non-numeric input types (boolean, empty string, array) with HTTP 400", async () => {
+    for (const badVal of [true, "", [], {}]) {
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "TCS", qty: 1, price: badVal, mode: "BUY" }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.body.error, "VALIDATION_ERROR");
+    }
+});
+
+test("Transaction Retry: retries on TransientTransactionError (code 112) and succeeds", async () => {
+    const origReadyState = mongoose.connection.readyState;
+    const origStartSession = mongoose.startSession;
+    const origFindOne = holdingsModels.findOne;
+    const origHoldingSave = holdingsModels.prototype.save;
+    const origOrderSave = OrderModel.prototype.save;
+
+    let attempts = 0;
+
+    try {
+        Object.defineProperty(mongoose.connection, "readyState", { value: 1, configurable: true });
+        mongoose.startSession = async () => ({
+            startTransaction: () => {},
+            commitTransaction: async () => {},
+            abortTransaction: async () => {},
+            endSession: async () => {}
+        });
+
+        holdingsModels.findOne = async () => {
+            attempts++;
+            if (attempts === 1) {
+                const err = new Error("WriteConflict");
+                err.code = 112;
+                err.hasErrorLabel = (label) => label === "TransientTransactionError";
+                throw err;
+            }
+            return null;
+        };
+        holdingsModels.prototype.save = async function () {
+            return this;
+        };
+        OrderModel.prototype.save = async function () {
+            return this;
+        };
+
+        const req = {
+            user: { userId: TEST_USER_ID },
+            body: { name: "WIPRO", qty: 3, price: 450, mode: "BUY" }
+        };
+        const res = createMockRes();
+        await createOrder(req, res);
+
+        assert.equal(res.statusCode, 201);
+        assert.equal(attempts, 2);
+    } finally {
+        Object.defineProperty(mongoose.connection, "readyState", { value: origReadyState, configurable: true });
+        mongoose.startSession = origStartSession;
+        holdingsModels.findOne = origFindOne;
+        holdingsModels.prototype.save = origHoldingSave;
+        OrderModel.prototype.save = origOrderSave;
+    }
+});

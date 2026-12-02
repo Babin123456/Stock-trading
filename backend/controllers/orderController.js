@@ -26,8 +26,14 @@ export const createOrder = async (req, res) => {
             });
         }
 
+        const parseStrictNumber = (val) => {
+            if (typeof val === "number") return val;
+            if (typeof val === "string" && val.trim().length > 0) return Number(val);
+            return NaN;
+        };
+
         // 2. Validation: Quantity (positive integer)
-        const parsedQty = Number(qty);
+        const parsedQty = parseStrictNumber(qty);
         if (!Number.isInteger(parsedQty) || parsedQty <= 0) {
             return res.status(400).json({
                 message: "Quantity must be a positive integer",
@@ -35,11 +41,11 @@ export const createOrder = async (req, res) => {
             });
         }
 
-        // 3. Validation: Price (finite positive number)
-        const parsedPrice = Number(price);
-        if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+        // 3. Validation: Price (finite number >= 0.01)
+        const parsedPrice = parseStrictNumber(price);
+        if (!Number.isFinite(parsedPrice) || parsedPrice < 0.01) {
             return res.status(400).json({
-                message: "Price must be a finite positive number",
+                message: "Price must be a finite number of at least 0.01",
                 error: "VALIDATION_ERROR"
             });
         }
@@ -253,27 +259,46 @@ export const createOrder = async (req, res) => {
         }
         };
 
+        const isRetryableTransactionError = (err) =>
+            err?.hasErrorLabel?.("TransientTransactionError") ||
+            err?.hasErrorLabel?.("UnknownTransactionCommitResult") ||
+            err?.code === 112 ||
+            err?.code === 11000;
+
         if (mongoose.connection?.readyState === 1) {
-            try {
-                session = await mongoose.startSession();
-                session.startTransaction();
-                isTransactionActive = true;
-                return await runOrderExecution(session);
-            } catch (txErr) {
-                if (isTransactionActive && session) {
-                    try {
-                        await session.abortTransaction();
-                    } catch {
-                        // Ignore abort errors on standalone servers
+            const MAX_TX_RETRIES = 3;
+            for (let attempt = 1; attempt <= MAX_TX_RETRIES; attempt++) {
+                try {
+                    session = await mongoose.startSession();
+                    session.startTransaction();
+                    isTransactionActive = true;
+                    return await runOrderExecution(session);
+                } catch (txErr) {
+                    if (isTransactionActive && session) {
+                        try {
+                            await session.abortTransaction();
+                        } catch {
+                            // Ignore abort errors on standalone servers
+                        }
+                        await session.endSession();
+                        session = null;
+                        isTransactionActive = false;
                     }
-                    await session.endSession();
-                    session = null;
-                    isTransactionActive = false;
+                    if (isTransactionUnsupportedError(txErr)) {
+                        try {
+                            return await runOrderExecution(null);
+                        } catch (fallbackErr) {
+                            if (fallbackErr?.code === 11000) {
+                                return await runOrderExecution(null);
+                            }
+                            throw fallbackErr;
+                        }
+                    }
+                    if (isRetryableTransactionError(txErr) && attempt < MAX_TX_RETRIES) {
+                        continue;
+                    }
+                    throw txErr;
                 }
-                if (isTransactionUnsupportedError(txErr)) {
-                    return await runOrderExecution(null);
-                }
-                throw txErr;
             }
         }
 
