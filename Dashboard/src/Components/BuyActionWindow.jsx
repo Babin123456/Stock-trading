@@ -28,13 +28,13 @@ export const BuyActionWindow = ({ uid, initialMode = "BUY", defaultPrice = 0.0 }
 
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if (e.key === "Escape") {
+            if (e.key === "Escape" && !isSubmitting) {
                 closeBuyWindow();
             }
         };
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [closeBuyWindow]);
+    }, [closeBuyWindow, isSubmitting]);
 
     const handleOrderSubmit = async (e) => {
         if (e) e.preventDefault();
@@ -93,7 +93,7 @@ export const BuyActionWindow = ({ uid, initialMode = "BUY", defaultPrice = 0.0 }
     const isBuy = mode === "BUY";
 
     return (
-        <div className="modal-backdrop" onClick={closeBuyWindow}>
+        <div className="modal-backdrop" onClick={() => { if (!isSubmitting) closeBuyWindow(); }}>
             <div
                 className={`container ${isBuy ? 'buy-mode' : 'sell-mode'}`}
                 id="buy-window"
@@ -129,7 +129,8 @@ export const BuyActionWindow = ({ uid, initialMode = "BUY", defaultPrice = 0.0 }
                     <button
                         type="button"
                         className="close-btn"
-                        onClick={closeBuyWindow}
+                        onClick={() => { if (!isSubmitting) closeBuyWindow(); }}
+                        disabled={isSubmitting}
                         aria-label="Close trading window"
                     >
                         &times;
@@ -191,7 +192,7 @@ export const BuyActionWindow = ({ uid, initialMode = "BUY", defaultPrice = 0.0 }
 
                 <div className="buttons">
                     <span className="margin-text">
-                        Margin required: <strong>₹{marginRequired}</strong>
+                        Estimated order value: <strong>₹{marginRequired}</strong>
                     </span>
                     <div className="action-buttons-group">
                         <button

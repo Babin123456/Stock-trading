@@ -78,21 +78,26 @@ export default WatchList;
 export const WatchListItem = ({ stock }) => {
   const [showWatchListAction, setShowListAction] = useState(false);
 
-  const handleMouseEnter = () => {
-    setShowListAction(true);
+  const handlePointerEnter = (e) => {
+    if (e.pointerType === "mouse") {
+      setShowListAction(true);
+    }
   };
-  const handleMouseLeave = () => {
-    setShowListAction(false);
+  const handlePointerLeave = (e) => {
+    if (e.pointerType === "mouse") {
+      setShowListAction(false);
+    }
   };
-  const handleClick = () => {
+  const handleClick = (e) => {
+    if (e.target.closest(".actions")) return;
     setShowListAction((prev) => !prev);
   };
 
   return (
     <li
       onClick={handleClick}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
     >
       <div className='item'>
         <p className={stock.isDown ? "down" : "up"}>{stock.name}</p>

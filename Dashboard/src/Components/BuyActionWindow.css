@@ -288,6 +288,6 @@
     .actions span button {
         touch-action: manipulation;
         min-width: 44px;
-        min-height: 32px;
+        min-height: 44px;
     }
 }

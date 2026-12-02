@@ -36,6 +36,7 @@ export const GeneralContextProvider = (props) => {
       {props.children}
       {isBuyWindowOpen && (
         <BuyActionWindow
+          key={`${selectedStockUid}-${orderMode}`}
           uid={selectedStockUid}
           initialMode={orderMode}
           defaultPrice={defaultPrice}
